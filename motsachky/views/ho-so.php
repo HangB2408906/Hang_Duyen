@@ -1,383 +1,256 @@
 <?php
-// 1. Khởi động phiên làm việc và bảo mật Session chống Hijacking
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-// Giả lập hoặc kết nối CSDL thực tế bằng PDO
-$host = 'localhost';
-$dbname = 'mot_sach_ky';
-$username_db = 'root';
-$password_db = '';
-$pdo = null;
-
-try {
-    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8mb4", $username_db, $password_db, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC
-    ]);
-} catch (PDOException $e) {
-    // Nếu chưa cấu hình DB, hệ thống sẽ chạy chế độ Demo an toàn để hiển thị giao diện
-}
-
-// Khởi tạo các biến thông báo lỗi / thành công
-$error = '';
-$success = '';
-
-// Khởi tạo Token CSRF nếu chưa có để bảo vệ biểu mẫu mẫu chống tấn công giả mạo
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-
-// 2. XỬ LÝ HÀNH ĐỘNG HẬU ĐÀI (POST METHODS)
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    
-    // Kiểm tra Token CSRF đề phòng lỗ hổng bảo mật cố ý giả mạo
-    if (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token']) {
-        $error = 'Mã xác thực bảo mật (CSRF Token) không hợp lệ!';
-    } else {
-        $action = $_POST['action'] ?? '';
-
-        // --- XỬ LÝ ĐĂNG KÝ TÀI KHOẢN ---
-        if ($action === 'register') {
-            $reg_user = trim($_POST['username'] ?? '');
-            $reg_email = trim($_POST['email'] ?? '');
-            $reg_pass = $_POST['password'] ?? '';
-
-            if (empty($reg_user) || empty($reg_email) || empty($reg_pass)) {
-                $error = 'Vui lòng điền đầy đủ tất cả các trường đăng ký!';
-            } elseif (!filter_var($reg_email, FILTER_VALIDATE_EMAIL)) {
-                $error = 'Định dạng Email không hợp lệ!';
-            } elseif (strlen($reg_pass) < 6) {
-                $error = 'Mật khẩu phải chứa ít nhất từ 6 ký tự trở lên!';
-            } elseif ($pdo) {
-                // Kiểm tra trùng lặp bằng Prepared Statement chặn hoàn toàn SQL Injection
-                $stmt = $pdo->prepare("SELECT id FROM users WHERE username = ? OR email = ?");
-                $stmt->execute([$reg_user, $reg_email]);
-                if ($stmt->fetch()) {
-                    $error = 'Tên tài khoản hoặc Email này đã tồn tại trên hệ thống!';
-                } else {
-                    // Mã hóa mật khẩu bằng thuật toán băm bảo mật cao BCRYPT
-                    $hashed_password = password_hash($reg_pass, PASSWORD_BCRYPT);
-                    $stmt = $pdo->prepare("INSERT INTO users (username, email, password, fullname, bio) VALUES (?, ?, ?, ?, ?)");
-                    $stmt->execute([$reg_user, $reg_email, $hashed_password, 'Bùi Võ Quốc Bảo', 'Kỹ thuật Phần mềm B2208000 // ĐH Cần Thơ']);
-                    $success = 'Đăng ký tài khoản thành công! Bạn có thể đăng nhập ngay.';
-                }
-            } else {
-                // Chế độ chạy giả lập khi chưa kết nối CSDL thực tế
-                $_SESSION['user'] = [
-                    'username' => htmlspecialchars($reg_user),
-                    'email' => htmlspecialchars($reg_email),
-                    'fullname' => 'Bùi Võ Quốc Bảo',
-                    'bio' => 'Kỹ thuật Phần mềm B2208000 // ĐH Cần Thơ'
-                ];
-                $success = 'Chế độ Demo: Đăng ký và Đăng nhập giả lập thành công!';
-            }
-        }
-
-        // --- XỬ LÝ ĐĂNG NHẬP TÀI KHOẢN ---
-        if ($action === 'login') {
-            $login_input = trim($_POST['login_input'] ?? '');
-            $login_pass = $_POST['password'] ?? '';
-
-            if (empty($login_input) || empty($login_pass)) {
-                $error = 'Vui lòng nhập tài khoản/email và mật khẩu!';
-            } elseif ($pdo) {
-                // Hỗ trợ đăng nhập linh hoạt bằng cả Username hoặc Email chặn SQL Injection
-                $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ? OR email = ?");
-                $stmt->execute([$login_input, $login_input]);
-                $user = $stmt->fetch();
-
-                if ($user && password_verify($login_pass, $user['password'])) {
-                    // Tái tạo lại Session ID nhằm chống lỗi tấn công Session Fixation
-                    session_regenerate_id(true);
-                    $_SESSION['user'] = $user;
-                } else {
-                    $error = 'Tài khoản hoặc mật khẩu xác thực không chính xác!';
-                }
-            } else {
-                // Chế độ giả lập đăng nhập nhanh phục vụ việc hiển thị giao diện tức thì
-                if (($login_input === 'admin' || $login_input === 'bao@gmail.com') && $login_pass === '123456') {
-                    $_SESSION['user'] = [
-                        'username' => 'bao_bui',
-                        'email' => 'bao@gmail.com',
-                        'fullname' => 'Bùi Võ Quốc Bảo',
-                        'bio' => 'Kỹ thuật Phần mềm B2208000 // ĐH Cần Thơ'
-                    ];
-                } else {
-                    $error = 'Tài khoản Demo thử nghiệm là: admin / Mật khẩu: 123456';
-                }
-            }
-        }
-    }
-}
-
-// --- XỬ LÝ ĐĂNG XUẤT ---
-if (isset($_GET['act']) && $_GET['act'] === 'logout') {
-    $_SESSION = [];
-    session_destroy();
-    header('Location: index.php?page=ho-so');
-    exit;
-}
-
-// Nạp file giao diện header dùng chung của hệ thống MVC
-include 'partials/header.php';
+// Cấu hình dữ liệu giả lập hệ thống Huy chương đạt được từ hình ảnh
+$badges = [
+    [
+        "icon" => "📖",
+        "title" => "Mọt Sách Tập Sự",
+        "desc" => "Thêm ít nhất 3 cuốn sách vào tủ ký họa thành công.",
+        "req" => "YÊU CẦU: SỞ HỮU >= 3 ĐẦU SÁCH"
+    ],
+    [
+        "icon" => "🎯",
+        "title" => "Học Giả Bách Khoa",
+        "desc" => "Thêm sách thuộc ít nhất 3 chủ đề thể loại khác nhau.",
+        "req" => "YÊU CẦU: SỞ HỮU >= 3 THỂ LOẠI"
+    ],
+    [
+        "icon" => "⏱️",
+        "title" => "Kẻ Trộm Thời Gian",
+        "desc" => "Ghi chép nhật ký hành trình đọc sách tích lũy trên 120...",
+        "req" => "YÊU CẦU: TÍCH LŨY >= 120 PHÚT ĐỌC"
+    ],
+    [
+        "icon" => "🏅",
+        "title" => "Kiên Trì Đoạt Chí",
+        "desc" => "Đọc trọn vẹn và đánh dấu hoàn thành 3 cuốn sách.",
+        "req" => "YÊU CẦU: HOÀN THÀNH >= 3 SÁCH"
+    ],
+    [
+        "icon" => "🔖",
+        "title" => "Khơi Thông Bể Khổ",
+        "desc" => "Viết ít nhất 5 dòng cảm hứng nổi bật trong thư việ...",
+        "req" => "YÊU CẦU: CÓ >= 5 CÂU TRÍCH DẪN YÊU THÍCH"
+    ],
+    [
+        "icon" => "🛡️",
+        "title" => "Kỹ Sư An Toàn",
+        "desc" => "Thử nghiệm cơ chế ngăn chặn tấn công XSS hoặc...",
+        "req" => "YÊU CẦU: CHỌC PHÁ LAB BẢO MẬT HỆ THỐNG"
+    ]
+];
 ?>
-
 <!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <title>Mọt Sách Ký - Hồ Sơ Cá Nhân</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mọt Sách Ký - Hồ Sơ Mọt</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Playfair+Display:ital,wght@1,500;1,600&display=swap" rel="stylesheet">
     <style>
-        body { background-color: #121212; color: #e0e0e0; font-family: 'Segoe UI', sans-serif; }
-        .gold-text { color: #dfb76c !important; }
-        .gold-bg { background-color: #dfb76c !important; color: #121212 !important; }
-        .card-custom { background-color: #161616; border: 1px solid #262626; border-radius: 6px; }
-        
-        /* Cấu trúc Form Đăng nhập / Đăng ký */
-        .auth-container { max-width: 450px; margin: 60px auto; }
-        .form-control-custom { background-color: #111; border: 1px solid #2d2d2d; color: #fff; font-size: 0.85rem; padding: 11px 14px; border-radius: 4px; }
-        .form-control-custom:focus { background-color: #141414; border-color: #dfb76c; color: #fff; box-shadow: none; }
-        .auth-tab-btn { background: transparent; border: none; color: #666; font-size: 1rem; font-weight: bold; padding: 10px 20px; text-transform: uppercase; }
-        .auth-tab-btn.active { color: #dfb76c; border-bottom: 2px solid #dfb76c; }
-
-        /* CSS Giao diện Dashboard chính chủ theo ảnh thiết kế */
-        .profile-avatar-box { background-color: #dfb76c; color: #121212; width: 65px; height: 65px; border-radius: 4px; font-size: 1.8rem; font-weight: bold; display: flex; align-items: center; justify-content: center; font-family: 'Playfair Display', serif; }
-        .profile-title-name { font-size: 1.25rem; font-weight: bold; color: #fff; }
-        .profile-sub-title { font-size: 0.8rem; color: #888; margin-top: 2px; }
-        .profile-badge-info { font-size: 0.78rem; color: #aaa; margin-top: 10px; display: flex; gap: 15px; }
-
-        /* Các mục thành tích & huy chương đạt được */
-        .badge-grid-item { background-color: #111; border: 1px solid #222; border-radius: 4px; padding: 15px; display: flex; gap: 15px; align-items: flex-start; }
-        .badge-icon-wrap { background-color: #1a160e; border: 1px solid #3d331d; color: #dfb76c; width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0; }
-        .badge-content-title { font-size: 0.85rem; font-weight: bold; color: #eee; display: flex; align-items: center; gap: 6px; }
-        .badge-content-desc { font-size: 0.75rem; color: #666; line-height: 1.4; margin-top: 2px; }
-        
-        /* Tiến độ phần trăm mục tiêu năm */
-        .progress-custom-bg { background-color: #222; height: 6px; border-radius: 10px; overflow: hidden; }
-        .progress-custom-bar { background-color: #dfb76c; height: 100%; border-radius: 10px; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0b0b0a;
+            color: #d1d1c7;
+        }
+        .serif-title {
+            font-family: 'Playfair Display', serif;
+            font-style: italic;
+        }
+        .gold-text { color: #d4af37; }
+        .gold-bg { background-color: #d4af37; }
+        .gold-border { border-color: #d4af37; }
     </style>
 </head>
-<body>
+<body class="min-h-screen flex flex-col justify-between text-xs md:text-sm selection:bg-amber-900">
 
-<div class="container my-5">
-    
-    <?php if (!empty($error)): ?>
-        <div class="alert alert-danger border-0 bg-danger bg-opacity-10 text-danger rounded-1 mx-auto mb-4 style-msg" style="max-width: 800px; font-size:0.85rem;">
-            <i class="fa-solid fa-triangle-exclamation me-2"></i> <?php echo $error; ?>
+    <!-- TOP MINI BAR -->
+    <div class="w-full bg-[#080807] border-b border-[#1a1a17] px-6 py-2 flex justify-between items-center text-[10px] text-stone-500 uppercase tracking-widest">
+        <div>
+            <span class="gold-text">⚜ Triệu Dương Cổ Điển</span> 
+            <span class="mx-2">|</span> Không gian tủ sách: <span class="text-stone-300 font-medium">Mọt Sách Ký (Bookworm Journals)</span>
         </div>
-    <?php endif; ?>
-    <?php if (!empty($success)): ?>
-        <div class="alert alert-success border-0 bg-success bg-opacity-10 text-success rounded-1 mx-auto mb-4 style-msg" style="max-width: 800px; font-size:0.85rem;">
-            <i class="fa-solid fa-circle-check me-2"></i> <?php echo $success; ?>
+        <div class="flex items-center gap-2">
+            <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+            <span class="gold-text">Thanh Tâm Thường Trực</span>
         </div>
-    <?php endif; ?>
+    </div>
 
-    <?php if (!isset($_SESSION['user'])): ?>
-        <div class="card-custom auth-container p-4 shadow-sm">
-            <div class="d-flex justify-content-center gap-3 mb-4 border-bottom border-secondary pb-2">
-                <button type="button" class="auth-tab-btn active" onclick="switchAuthTab('login')">Đăng Nhập</button>
-                <button type="button" class="auth-tab-btn" onclick="switchAuthTab('register')">Đăng Ký</button>
-            </div>
-
-            <form id="form-login" action="" method="POST">
-                <input type="hidden" name="action" value="login">
-                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-                
-                <div class="mb-3">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="font-size:0.7rem;">Tên tài khoản hoặc Email</label>
-                    <input type="text" name="login_input" class="form-control form-control-custom" placeholder="Nhập tên đăng nhập hoặc email..." required>
-                </div>
-                <div class="mb-4">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="font-size:0.7rem;">Mật khẩu mã khóa</label>
-                    <input type="password" name="password" class="form-control form-control-custom" placeholder="Nhập mật khẩu kiểm tra..." required>
-                </div>
-                <button type="submit" class="btn gold-bg w-100 text-uppercase fw-bold py-2" style="font-size:0.8rem; letter-spacing:0.5px;">Xác thực quyền hạn</button>
-            </form>
-
-            <form id="form-register" action="" method="POST" class="d-none">
-                <input type="hidden" name="action" value="register">
-                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token']; ?>">
-                
-                <div class="mb-3">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="font-size:0.7rem;">Tên tài khoản độc giả (Username)</label>
-                    <input type="text" name="username" class="form-control form-control-custom" placeholder="Ví dụ: bao_bui, hung_sach..." required>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="font-size:0.7rem;">Thư điện tử liên kết (Email)</label>
-                    <input type="email" name="email" class="form-control form-control-custom" placeholder="QuocBao@example.com..." required>
-                </div>
-                <div class="mb-4">
-                    <label class="form-label text-muted small text-uppercase fw-bold" style="font-size:0.7rem;">Mật khẩu khởi tạo</label>
-                    <input type="password" name="password" class="form-control form-control-custom" placeholder="Tối thiểu từ 6 ký tự bảo mật..." required>
-                </div>
-                <button type="submit" class="btn gold-bg w-100 text-uppercase fw-bold py-2" style="font-size:0.8rem; letter-spacing:0.5px;">Thiết lập tài khoản</button>
-            </form>
-            
-            <div class="text-center mt-3 text-muted" style="font-size:0.72rem;">
-                <i class="fa-solid fa-shield-halved text-warning"></i> Chế độ Sandbox: Nhập <b class="text-white">admin</b> / <b class="text-white">123456</b> để vào thẳng giao diện.
+    <!-- MAIN HEADER NAV -->
+    <header class="w-full bg-[#0d0d0b] border-b border-[#1f1f1b] px-8 py-4 flex justify-between items-center sticky top-0 z-50">
+        <div class="flex items-center gap-3">
+            <div class="w-9 h-9 gold-bg text-black font-black flex items-center justify-center rounded text-lg shadow-lg">M</div>
+            <div>
+                <h1 class="serif-title text-xl font-bold gold-text tracking-wide leading-none">Mọt Sách Ký</h1>
+                <p class="text-[9px] uppercase tracking-[0.2em] text-stone-500 mt-0.5">Kỷ Bản Học Sách • Tinh Hoa</p>
             </div>
         </div>
 
-    <?php else: ?>
-        <?php
-            // Đề phòng lỗ hổng XSS bằng hàm xử lý thanh lọc dữ liệu đầu ra toàn diện htmlspecialchars
-            $u_fullname = htmlspecialchars($_SESSION['user']['fullname'] ?? 'Mọt Sách Học Giả');
-            $u_bio = htmlspecialchars($_SESSION['user']['bio'] ?? 'Thành viên tàng thư các');
-        ?>
+        <?php $current_page = $_GET['page'] ?? 'trang-chu'; ?>
+
+<nav class="hidden lg:flex items-center gap-6 text-xs uppercase tracking-wider font-medium text-stone-400">
+
+```
+<a href="index.php?page=trang-chu"
+   class="flex items-center gap-1.5 <?= $current_page == 'trang-chu' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>🏠</span> TRANG CHỦ
+</a>
+
+<a href="index.php?page=tu-sach"
+   class="flex items-center gap-1.5 <?= $current_page == 'tu-sach' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>📖</span> TỦ KỲ SÁCH
+</a>
+
+<a href="index.php?page=viet-cam-nhan"
+   class="flex items-center gap-1.5 <?= $current_page == 'viet-cam-nhan' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>⨁</span> THÊM KHẢI KỲ
+</a>
+
+<a href="index.php?page=luu-nhat-ky"
+   class="flex items-center gap-1.5 <?= $current_page == 'luu-nhat-ky' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>📋</span> NHẬT KÝ ĐỌC
+</a>
+
+<a href="index.php?page=gioi-thieu"
+   class="flex items-center gap-1.5 <?= $current_page == 'gioi-thieu' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>ⓘ</span> GIỚI THIỆU
+</a>
+
+<a href="index.php?page=ho-so"
+   class="flex items-center gap-1.5 <?= $current_page == 'ho-so' ? 'gold-text border-b-2 gold-border pb-4 pt-4 -mb-4' : 'hover:text-stone-200 transition'; ?>">
+    <span>👤</span> HỒ SƠ MỌT
+</a>
+```
+
+</nav>
+
+
+        <div class="flex items-center gap-3">
+            <button class="border border-amber-500/30 hover:border-amber-500 text-amber-500/80 hover:text-amber-400 px-3 py-1.5 rounded text-[11px] font-medium tracking-wide transition flex items-center gap-1 bg-amber-950/10">
+                <span>📥</span> MỞ & TẢI FILE HTML
+            </button>
+            <div class="bg-[#141411] border border-[#262621] px-3 py-1.5 rounded flex items-center gap-2 text-[11px]">
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span class="text-stone-400">BÀN TRIỆU DƯƠNG</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- MAIN CONTENT CONTAINER -->
+    <main class="max-w-[1400px] w-full mx-auto p-6 space-y-6 flex-grow">
         
-        <div class="card-custom p-4 mb-4 position-relative shadow-sm">
-            <div class="d-flex align-items-center gap-3">
-                <div class="profile-avatar-box">B</div>
-                <div>
-                    <div class="profile-title-name"><?php echo $u_fullname; ?> <span class="text-muted fw-normal" style="font-size:0.78rem; font-style:italic;">[Sửa đổi]</span></div>
-                    <div class="profile-sub-title"><?php echo $u_bio; ?></div>
-                    <div class="profile-badge-info">
-                        <span><i class="fa-solid fa-book-open gold-text me-1"></i> Tác tuyển sở hữu: <strong class="text-white">6 quyển</strong></span>
-                        <span><i class="fa-regular fa-clock gold-text me-1"></i> Học trình tích lũy: <strong class="text-white">185 phút</strong></span>
+        <!-- BIOGRAPHY HEADER BLOCK -->
+        <div class="bg-[#12120f] border border-[#1f1f1a] p-6 rounded-lg flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div class="flex items-center gap-5">
+                <!-- Avatar block box placeholder -->
+                <div class="w-16 h-16 gold-bg text-[#0b0b0a] font-serif font-semibold text-2xl flex items-center justify-center rounded shadow-inner">
+                    B
+                </div>
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2">
+                        <h2 class="serif-title text-xl font-medium gold-text">Nguyễn Lâm Duyên Hằng</h2>
+                        <span class="text-[9px] text-stone-500 uppercase tracking-widest cursor-pointer hover:text-amber-400 transition">[SỬA ĐỔI]</span>
+                    </div>
+                    <p class="text-xs text-stone-400 font-light">CNTT K50 // ĐH Cần Thơ</p>
+                    <div class="flex items-center gap-4 text-[11px] text-stone-500 pt-1">
+                        <span class="flex items-center gap-1">📚 Tác tuyển sở hữu: <strong class="text-stone-300 font-medium">6 quyển</strong></span>
+                        <span class="flex items-center gap-1">⏱️ Học trì tích lũy: <strong class="text-stone-300 font-medium">185 phút</strong></span>
                     </div>
                 </div>
             </div>
-            <div class="position-absolute" style="top: 25px; right: 25px; display: flex; gap: 10px;">
-                <a href="data.ts" download class="btn gold-bg fw-bold text-uppercase d-flex align-items-center gap-2 px-3 py-2" style="font-size: 0.72rem; border-radius: 4px;">
-                    <i class="fa-solid fa-download"></i> Sao lưu tủ sách (JSON)
-                </a>
-                <a href="index.php?page=ho-so&act=logout" class="btn btn-outline-danger fw-bold text-uppercase d-flex align-items-center px-3 py-2" style="font-size: 0.72rem; border-radius: 4px;">
-                    <i class="fa-solid fa-right-from-bracket me-1"></i> Thoát
-                </a>
-            </div>
+
+            <button type="button" class="gold-bg hover:bg-amber-500 text-black font-bold px-4 py-2.5 rounded text-xs tracking-wider uppercase transition flex items-center gap-2 shadow-lg shadow-amber-500/5">
+                <span>📥</span> SAO LƯU TỦ SÁCH (JSON)
+            </button>
         </div>
 
-        <div class="row g-4">
-            <div class="col-lg-4">
-                <div class="card-custom p-4 h-100 text-center d-flex flex-column justify-content-center py-5">
-                    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom border-secondary pb-2">
-                        <span class="text-muted text-uppercase tracking-wider font-monospace" style="font-size: 0.72rem;"><i class="fa-regular fa-compass me-1"></i> Mục Tiêu Năm</span>
-                        <a href="#" class="text-muted text-uppercase text-decoration-none small" style="font-size:0.68rem; letter-spacing:0.5px;">Đặt Lại</a>
+        <!-- TWO COLUMNS ROW WORKSPACE -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+            
+            <!-- LEFT COLUMN: YEAR GOAL METRIC -->
+            <div class="bg-[#12120f] border border-[#1f1f1a] p-6 rounded-lg space-y-5">
+                <div class="flex justify-between items-center border-b border-[#1f1f1a] pb-2.5">
+                    <div class="flex items-center gap-1.5 font-medium uppercase tracking-wider text-xs text-stone-300">
+                        <span>🎯</span> MỤC TIÊU NĂM
                     </div>
-                    
-                    <div class="gold-text my-3" style="font-size: 3.5rem; font-weight: bold; font-family: 'Playfair Display', serif;">25%</div>
-                    
-                    <p class="text-white px-2 mb-4" style="font-size: 0.82rem; line-height: 1.6;">
-                        Đã hoàn thành <strong class="gold-text">3 tác phẩm</strong> trong tổng niên giám chỉ tiêu <strong class="text-decoration-underline">12 quyển</strong> của năm nay!
+                    <button class="text-[10px] text-stone-500 hover:text-amber-400 uppercase tracking-wider font-semibold">ĐẶT LẠI</button>
+                </div>
+
+                <div class="text-center py-4 space-y-4">
+                    <!-- Progress Percentage big font text -->
+                    <div class="serif-title text-5xl font-light tracking-wide text-amber-400">
+                        25%
+                    </div>
+                    <p class="text-stone-300 px-4 leading-relaxed font-light text-xs md:text-sm">
+                        Đã hoàn thành <strong class="gold-text">3</strong> tác phẩm trong tổng niên giám chỉ tiêu <strong class="gold-text">12</strong> quyển của năm nay!
                     </p>
                     
-                    <div class="progress-custom-bg mb-4 mx-2">
-                        <div class="progress-custom-bar" style="width: 25%;"></div>
+                    <!-- Progress Bar Component -->
+                    <div class="w-full bg-[#1c1c17] rounded-full h-2 overflow-hidden border border-[#262620] mt-2">
+                        <div class="gold-bg h-full rounded-full" style="width: 25%"></div>
                     </div>
                     
-                    <div class="text-muted italic px-2 mt-2" style="font-size: 0.7rem; font-style: italic;">
+                    <p class="text-[10px] text-stone-500 italic pt-2">
                         Bạn cần vượt qua thêm 9 tuyển thư để chạm tới vạch hoàn thành!
-                    </div>
+                    </p>
                 </div>
             </div>
 
-            <div class="col-lg-8">
-                <div class="card-custom p-4 h-100">
-                    <div class="d-flex justify-content-between align-items-center mb-4 border-bottom border-secondary pb-2">
-                        <span class="text-muted text-uppercase tracking-wider font-monospace" style="font-size: 0.72rem;"><i class="fa-solid fa-award me-1"></i> Huy Chương Đạt Được</span>
-                        <span class="text-muted text-uppercase small font-monospace" style="font-size:0.65rem; letter-spacing: 0.5px;">Bản Ghi Danh Vọng</span>
+            <!-- RIGHT COLUMN: GRID OF BADGES -->
+            <div class="lg:col-span-2 bg-[#12120f] border border-[#1f1f1a] p-6 rounded-lg space-y-4">
+                <div class="flex justify-between items-center border-b border-[#1f1f1a] pb-2.5 mb-2">
+                    <div class="flex items-center gap-1.5 font-medium uppercase tracking-wider text-xs text-stone-300">
+                        <span>🏅</span> HUY CHƯƠNG ĐẠT ĐƯỢC
                     </div>
+                    <span class="text-[9px] text-stone-600 tracking-widest font-mono uppercase">BẢN GHI DANH VỌNG</span>
+                </div>
 
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-solid fa-book"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Mọt Sách Tập Sự <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Thêm ít nhất 3 cuốn sách vào tủ ký họa thành công. <br><span class="text-muted">Yêu cầu: Sở hữu >= 3 đầu sách</span></div>
-                                </div>
+                <!-- 2-Column Grid Layout for Badges -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <?php foreach ($badges as $badge): ?>
+                    <div class="bg-[#171714] border border-[#262620] p-4 rounded-lg flex items-start gap-3.5 hover:border-amber-500/20 transition relative">
+                        
+                        <!-- Checkmark badge status indicator -->
+                        <span class="absolute top-4 right-4 text-amber-500 text-xs bg-amber-950/50 w-4 h-4 rounded-full flex items-center justify-center border border-amber-900/50 font-sans">
+                            ✓
+                        </span>
+
+                        <!-- Badge Custom Art Box -->
+                        <div class="w-12 h-12 rounded-lg bg-[#12120f] border border-[#33332b] flex items-center justify-center text-lg shadow-inner shrink-0 text-amber-500/80">
+                            <?= $badge['icon'] ?>
+                        </div>
+
+                        <!-- Badge Metadata information and Requirement tags -->
+                        <div class="space-y-1 pr-4">
+                            <h4 class="font-bold text-stone-200 serif-title tracking-wide text-xs md:text-sm">
+                                <?= $badge['title'] ?>
+                            </h4>
+                            <p class="text-stone-400 text-[11px] font-light leading-relaxed">
+                                <?= $badge['desc'] ?>
+                            </p>
+                            <div class="text-[9px] text-stone-500 font-mono tracking-tighter pt-0.5">
+                                <?= $badge['req'] ?>
                             </div>
                         </div>
 
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-solid fa-graduation-cap"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Học Giả Bách Khoa <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Thêm sách thuộc ít nhất 3 chủ đề thể loại khác nhau. <br><span class="text-muted">Yêu cầu: Sở hữu >= 3 thể loại</span></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-regular fa-clock"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Kẻ Trộm Thời Gian <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Ghi chép nhật ký hành trình đọc sách tích lũy trên 120... <br><span class="text-muted">Yêu cầu: Tích lũy >= 120 phút đọc</span></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-solid fa-feather-pointed"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Kiên Trì Đoạt Chí <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Đọc trọn vẹn và đánh dấu hoàn thành 3 cuốn sách. <br><span class="text-muted">Yêu cầu: Hoàn thành >= 3 sách</span></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-solid fa-pen-fancy"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Khơi Thông Bể Khổ <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Viết ít nhất 5 dòng cảm hứng nổi bật trong thư viện... <br><span class="text-muted">Yêu cầu: Có >= 5 câu trích dẫn yêu thích</span></div>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="col-md-6">
-                            <div class="badge-grid-item">
-                                <div class="badge-icon-wrap"><i class="fa-solid fa-user-shield"></i></div>
-                                <div>
-                                    <div class="badge-content-title">Kỹ Sư An Toàn <i class="fa-solid fa-circle-check text-success" style="font-size: 0.75rem;"></i></div>
-                                    <div class="badge-content-desc">Thử nghiệm cơ chế ngăn chặn tấn công XSS hoặc... <br><span class="text-muted">Yêu cầu: Chọc phá Lab bảo mật hệ thống</span></div>
-                                </div>
-                            </div>
-                        </div>
                     </div>
-
+                    <?php endforeach; ?>
                 </div>
             </div>
+
         </div>
-    <?php endif; ?>
+    </main>
 
-</div>
+    <!-- FOOTER SYSTEM -->
+    <footer class="w-full bg-[#080807] border-t border-[#1a1a17] px-8 py-4 mt-12 flex flex-col sm:flex-row justify-between items-center text-[10px] text-stone-600 tracking-wider gap-2">
+        <div>© 2026 MỌT SÁCH KÝ — LƯU GIỮ TINH HOA TRI THỨC VÀ CẢM NGHIỆM TÂM CAN TAO NHÃ</div>
+        <div class="flex items-center gap-4">
+            <div>HỌC GIẢ: <span class="text-stone-400 font-medium">THU HẰNG & MINH ĐĂNG</span></div>
+            <div>CHẾ ĐỘ: <span class="gold-text font-medium uppercase">TÀNG THƯ KINH ĐIỂN</span></div>
+        </div>
+    </footer>
 
-<script>
-function switchAuthTab(type) {
-    const btnLogin = document.querySelectorAll('.auth-tab-btn')[0];
-    const btnRegister = document.querySelectorAll('.auth-tab-btn')[1];
-    const formLogin = document.getElementById('form-login');
-    const formRegister = document.getElementById('form-register');
-
-    if (type === 'login') {
-        btnLogin.classList.add('active');
-        btnRegister.classList.remove('active');
-        formLogin.classList.remove('none', 'd-none');
-        formRegister.classList.add('d-none');
-    } else {
-        btnRegister.classList.add('active');
-        btnLogin.classList.remove('active');
-        formRegister.classList.remove('none', 'd-none');
-        formLogin.classList.add('d-none');
-    }
-}
-</script>
-
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 </body>
 </html>
-
-<?php 
-// Nạp tệp tin footer dùng chung để giữ kết cấu giao diện nguyên vẹn
-include 'partials/footer.php'; 
-?>
