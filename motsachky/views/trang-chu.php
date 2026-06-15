@@ -9,47 +9,12 @@ include 'partials/header.php';
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mọt Sách Ký - Trang Chủ</title>
-    <!-- Bootstrap 5 & FontAwesome -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Chart.js để vẽ biểu đồ thống kê như hình mẫu -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <style>
-        body { background-color: #121212; color: #e0e0e0; font-family: 'Segoe UI', sans-serif; }
-        .gold-text { color: #dfb76c !important; }
-        .gold-bg { background-color: #dfb76c !important; color: #121212 !important; }
-        .gold-border { border-color: #dfb76c !important; }
-        .card-custom { background-color: #1a1a1a; border: 1px solid #2d2d2d; border-radius: 6px; }
-        
-        /* Hero Section Custom (Hình image_fdd9dc.png) */
-        .hero-section {
-            background: linear-gradient(145deg, #161616 0%, #1c150b 100%);
-            border: 1px solid #2d2d2d;
-            border-radius: 8px;
-            position: relative;
-            overflow: hidden;
-        }
-        .hero-vector {
-            position: absolute; right: 5%; bottom: 0; width: 35%; opacity: 0.25; pointer-events: none;
-        }
-        .btn-outline-gold {
-            color: #dfb76c; border: 1px solid #dfb76c; background: transparent;
-        }
-        .btn-outline-gold:hover {
-            background-color: #dfb76c; color: #121212;
-        }
-        
-        /* Stats Widget (Hình image_fdd9dc.png) */
-        .stat-box { background-color: #161616; border: 1px solid #262626; border-radius: 4px; padding: 15px; }
-        .stat-icon { background-color: #221d14; color: #dfb76c; padding: 10px; border-radius: 4px; border: 1px solid #3d331d; }
-        
-        /* Progress Bar (Hình image_fdd6fa.png) */
-        .progress-custom { background-color: #2d2d2d; height: 6px; border-radius: 3px; }
-        .progress-bar-gold { background-color: #dfb76c; }
-        .btn-action { background-color: #222; border: 1px solid #3a3a3a; color: #ccc; font-size: 0.8rem; padding: 4px 12px; transition: 0.2s; }
-        .btn-action:hover { border-color: #dfb76c; color: #dfb76c; }
-    </style>
+    <link rel="stylesheet" href="public/css/style.css">
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
 
